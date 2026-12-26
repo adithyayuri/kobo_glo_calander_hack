@@ -73,8 +73,11 @@ menu_item:main:Calendar:cmd_spawn:quiet:exec /mnt/onboard/.adds/kobocal/start.sh
 EOF
 
 rm -f -- "$OUT"
+# Info-ZIP does not accept `--` before the archive name, so pass an absolute
+# path instead (which also protects archives whose names start with '-').
+OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
 if command -v zip >/dev/null 2>&1; then
-    (cd "$STAGE" && zip -qr -X -- "$OUT" .adds)
+    (cd "$STAGE" && zip -qr -X "$OUT" .adds)
 else
     python3 - "$STAGE" "$OUT" <<'PY'
 import os, sys, zipfile
