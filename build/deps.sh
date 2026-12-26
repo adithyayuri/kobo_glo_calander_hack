@@ -1,0 +1,106 @@
+#!/bin/bash
+# Builds mbedTLS, curl, libyaml, expat, libical and nlohmann/json into ./deps
+# Usage:  bash deps.sh                       (Kobo, arm-kobo-linux-gnueabihf)
+#         CROSS_TC=native bash deps.sh       (PC build, for testing)
+set -euo pipefail
+
+ROOT="$(pwd)"
+case "$ROOT" in *" "*) echo "ERROR: run this from a path without spaces (e.g. ~/kobo-cal)"; exit 1;; esac
+CROSS_TC="${CROSS_TC:-arm-kobo-linux-gnueabihf}"
+PREFIX="$ROOT/deps"
+SRC="$ROOT/deps-src"
+JOBS="$(nproc)"
+mkdir -p "$PREFIX" "$SRC"
+
+# Ignore flags left over from sourcing x-compile.sh
+unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS AR RANLIB NM STRIP CC CXX LD PKG_CONFIG_PATH PKG_CONFIG_LIBDIR
+
+CM=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_INSTALL_LIBDIR=lib
+    -DCMAKE_PREFIX_PATH="$PREFIX" -DBUILD_SHARED_LIBS=OFF)
+if [ "$CROSS_TC" != native ]; then
+    if ! command -v "$CROSS_TC-gcc" >/dev/null 2>&1 && [ -d "$HOME/x-tools/$CROSS_TC/bin" ]; then
+        export PATH="$HOME/x-tools/$CROSS_TC/bin:$PATH"
+    fi
+    command -v "$CROSS_TC-gcc" >/dev/null || {
+        echo "ERROR: $CROSS_TC-gcc not found (add it to PATH or install the toolchain under ~/x-tools)"
+        exit 1
+    }
+    FLAGS="-march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=hard -mthumb"
+    CM+=(-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm
+         -DCMAKE_C_COMPILER="$CROSS_TC-gcc" -DCMAKE_CXX_COMPILER="$CROSS_TC-g++"
+         -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS"
+         -DCMAKE_FIND_ROOT_PATH="$PREFIX"
+         -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER)
+fi
+
+# Every dependency is pinned by tag AND commit hash. A moved tag stops the
+# build instead of silently pulling different code.
+pin() {    # dir expected-commit
+    local got
+    got=$(git -C "$1" rev-parse HEAD)
+    if [ "$got" != "$2" ]; then
+        echo "ERROR: $1 is at $got, expected $2 (pin mismatch)" >&2
+        exit 1
+    fi
+}
+fetch() {  # url tag sha dir
+    [ -d "$SRC/$4" ] ||
+        git clone -q --depth 1 --branch "$2" --recurse-submodules --shallow-submodules "$1" "$SRC/$4"
+    pin "$SRC/$4" "$3"
+}
+build() {  # name source-dir cmake-options...
+    local name="$1" dir="$2"; shift 2
+    echo "=== $name"
+    rm -rf "$SRC/build-$name"
+    cmake -S "$dir" -B "$SRC/build-$name" "${CM[@]}" "$@" >"$SRC/$name.log" 2>&1 &&
+    cmake --build "$SRC/build-$name" -j"$JOBS" >>"$SRC/$name.log" 2>&1 &&
+    cmake --install "$SRC/build-$name" >>"$SRC/$name.log" 2>&1 ||
+    { tail -n 40 "$SRC/$name.log"; echo "ERROR building $name, full log: $SRC/$name.log"; exit 1; }
+}
+
+fetch https://github.com/Mbed-TLS/mbedtls.git   mbedtls-3.6.8 82e69999f91126589a28b70dd75b69fbcabe2711 mbedtls
+fetch https://github.com/curl/curl.git          curl-8_17_0   400fffa90f30c7a2dc762fa33009d24851bd2016 curl
+fetch https://github.com/yaml/libyaml.git       0.2.5         2c891fc7a770e8ba2fec34fc6b545c672beb37e6 libyaml
+fetch https://github.com/libexpat/libexpat.git  R_2_7_3       4575e52f83e0d6d7bd24939eab8952bbc7bc358f expat
+fetch https://github.com/libical/libical.git    v3.0.20       57ce34025066935f356fd539e6deb7a7a9952618 libical
+fetch https://github.com/nlohmann/json.git      v3.12.0       55f93686c01528224f448c19128836e7df245f72 json
+fetch https://github.com/NiLuJe/FBInk.git       bab62e9       bab62e96716ef978dab52048eb4d1c79a8eecfa7 FBInk
+
+# Old Kobo kernels have no getrandom(), and mbedTLS then reads /dev/random,
+# which can block for a very long time. Use /dev/urandom.
+CFG="$SRC/mbedtls/include/mbedtls/mbedtls_config.h"
+sed -i 's|^//#define MBEDTLS_PLATFORM_DEV_RANDOM .*|#define MBEDTLS_PLATFORM_DEV_RANDOM "/dev/urandom"|' "$CFG"
+grep -q '^#define MBEDTLS_PLATFORM_DEV_RANDOM "/dev/urandom"' "$CFG" ||
+    { echo "ERROR: could not set MBEDTLS_PLATFORM_DEV_RANDOM"; exit 1; }
+
+build mbedtls "$SRC/mbedtls" -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DMBEDTLS_FATAL_WARNINGS=OFF
+build curl "$SRC/curl" -DCURL_USE_MBEDTLS=ON -DCURL_USE_OPENSSL=OFF -DHTTP_ONLY=ON \
+    -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF \
+    -DUSE_LIBIDN2=OFF -DUSE_NGHTTP2=OFF -DCURL_ZLIB=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF \
+    -DCURL_DISABLE_LDAP=ON
+build libyaml "$SRC/libyaml" -DBUILD_TESTING=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+build expat "$SRC/expat/expat" -DEXPAT_SHARED_LIBS=OFF -DEXPAT_BUILD_TOOLS=OFF \
+    -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_TESTS=OFF -DEXPAT_BUILD_DOCS=OFF
+build libical "$SRC/libical" -DSTATIC_ONLY=True -DICAL_GLIB=False -DLIBICAL_BUILD_TESTING=False \
+    -DWITH_CXX_BINDINGS=False -DCMAKE_DISABLE_FIND_PACKAGE_ICU=True \
+    -DCMAKE_DISABLE_FIND_PACKAGE_BerkeleyDB=True -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+mkdir -p "$PREFIX/include/nlohmann"
+cp "$SRC/json/single_include/nlohmann/json.hpp" "$PREFIX/include/nlohmann/"
+
+# FBInk: static library, Kobo build, minimal + drawing + IMAGE.
+# IMAGE=true is mandatory: without FBINK_WITH_IMAGE, fbink_print_raw_data()
+# is a stub that returns ENOSYS and draws nothing on screen.
+# Its stb headers (stb_truetype, stb_image_write) are used by the framebuffer
+# and host PNG renderer.
+if [ "$CROSS_TC" != native ]; then
+    echo "=== FBInk"
+    (cd "$SRC/FBInk" && make staticlib CROSS_TC="$CROSS_TC" KOBO=true \
+        MINIMAL=true DRAW=true IMAGE=true -j"$JOBS") >"$SRC/FBInk.log" 2>&1 ||
+        { tail -n 40 "$SRC/FBInk.log"; echo "ERROR building FBInk"; exit 1; }
+    cp "$SRC/FBInk/Release/libfbink.a" "$PREFIX/lib/"
+    cp "$SRC/FBInk/fbink.h" "$PREFIX/include/"
+fi
+
+echo
+echo "Done. Headers: $PREFIX/include   Libraries: $PREFIX/lib"
+ls "$PREFIX"/lib/*.a

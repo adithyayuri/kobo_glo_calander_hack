@@ -1,0 +1,20 @@
+# Build outputs and fetched dependencies
+*.o
+*.d
+/kobocal
+/kobocal-host
+/kobocal-kobo.zip
+/kobocal-kobo/
+/build/host/
+/deps/
+/deps-src/
+/FBInk/
+build.log
+
+# Local renders
+/out*.png
+/tests/out*.png
+
+# Local configuration and credentials (never commit real passwords)
+config.yaml
+!tests/fixtures/config.yaml

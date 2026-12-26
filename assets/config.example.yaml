@@ -1,0 +1,34 @@
+# config.example.yaml - example configuration for kobocal
+# Copy to config.yaml next to the binary and fill in your own values.
+# Never commit a real app password; the program never prints it.
+
+location:
+  name: "Your City"
+  latitude: 0.0          # decimal degrees, -90..90
+  longitude: 0.0         # decimal degrees, -180..180
+
+timezone: "UTC"          # IANA name, e.g. "Europe/London", "America/New_York"
+
+icloud:
+  username: "your-account@example.com"
+  app_password: "xxxx-xxxx-xxxx-xxxx"   # Apple app-specific password
+  calendars: []          # display names; empty = all VEVENT calendars
+  # calendars: ["Home", "Family"]
+
+update:
+  calendar_minutes: 15    # 1..1440
+  weather_minutes: 60     # 1..1440
+
+wifi:
+  ssid: ""                # your WiFi network name (optional)
+  password: ""            # your WiFi password (optional)
+
+display:
+  rotation: "cw"          # cw | ccw
+  week_start: "sunday"    # sunday | monday
+  temperature_unit: "celsius"   # celsius | fahrenheit
+  time_format: "24h"      # 24h | 12h
+  events_in_cell: true
+  return_to_today_minutes: 5    # 0 disables the idle timeout
+  full_refresh_hour: 3    # 0..23
+  frontlight: -1          # -1 = leave as is, 0..100
