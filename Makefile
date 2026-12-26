@@ -2,8 +2,9 @@
 #
 # The defaults assume the koxtoolchain binaries (arm-kobo-linux-gnueabihf-g++,
 # arm-kobo-linux-gnueabihf-strip) are on PATH and that build/deps.sh placed
-# the dependencies in deps-src/FBInk and deps. Override on the command line or
-# from the environment if your tree is laid out differently, e.g.:
+# the dependencies in deps/ (headers under deps/fbink and deps/include).
+# Override on the command line or from the environment if your tree is laid
+# out differently, e.g.:
 #   make CXX=/path/to/arm-kobo-linux-gnueabihf-g++ FBINK=./FBInk DEPS=./deps
 #
 # Targets:
@@ -18,7 +19,7 @@
 ifeq ($(origin CXX),default)
 CXX     = arm-kobo-linux-gnueabihf-g++
 endif
-FBINK   ?= deps-src/FBInk
+FBINK   ?= deps/fbink
 DEPS    ?= deps
 STRIP   ?= arm-kobo-linux-gnueabihf-strip
 

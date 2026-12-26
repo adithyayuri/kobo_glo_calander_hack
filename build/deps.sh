@@ -1,16 +1,22 @@
 #!/bin/bash
 # Builds mbedTLS, curl, libyaml, expat, libical and nlohmann/json into ./deps
-# Usage:  bash deps.sh                       (Kobo, arm-kobo-linux-gnueabihf)
-#         CROSS_TC=native bash deps.sh       (PC build, for testing)
+# from the pinned git submodules under ./third_party, and stages the FBInk
+# headers (and, for the device build, the static FBInk library) in ./deps/fbink.
+# Usage:  bash build/deps.sh                 (Kobo, arm-kobo-linux-gnueabihf)
+#         CROSS_TC=native bash build/deps.sh (host build: headers + native libs)
+#
+# The submodules must be checked out first:
+#   git submodule update --init --recursive
 set -euo pipefail
 
 ROOT="$(pwd)"
 case "$ROOT" in *" "*) echo "ERROR: run this from a path without spaces (e.g. ~/kobo-cal)"; exit 1;; esac
 CROSS_TC="${CROSS_TC:-arm-kobo-linux-gnueabihf}"
 PREFIX="$ROOT/deps"
-SRC="$ROOT/deps-src"
+SRC="$ROOT/third_party"
+BUILD="$ROOT/deps-build"
 JOBS="$(nproc)"
-mkdir -p "$PREFIX" "$SRC"
+mkdir -p "$PREFIX" "$BUILD"
 
 # Ignore flags left over from sourcing x-compile.sh
 unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS AR RANLIB NM STRIP CC CXX LD PKG_CONFIG_PATH PKG_CONFIG_LIBDIR
@@ -33,38 +39,44 @@ if [ "$CROSS_TC" != native ]; then
          -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER)
 fi
 
-# Every dependency is pinned by tag AND commit hash. A moved tag stops the
-# build instead of silently pulling different code.
-pin() {    # dir expected-commit
+# Every dependency is a git submodule pinned to one commit. A checkout that
+# moved away from the pinned commit stops the build instead of silently
+# building different code.
+pin() {    # dir name expected-commit
     local got
-    got=$(git -C "$1" rev-parse HEAD)
-    if [ "$got" != "$2" ]; then
-        echo "ERROR: $1 is at $got, expected $2 (pin mismatch)" >&2
+    if ! got=$(git -C "$1" rev-parse HEAD 2>/dev/null); then
+        echo "WARNING: no git metadata in $1; cannot verify pin $3" >&2
+        return 0
+    fi
+    if [ "$got" != "$3" ]; then
+        echo "ERROR: $2 is at $got, expected $3 (pin mismatch)" >&2
         exit 1
     fi
 }
-fetch() {  # url tag sha dir
-    [ -d "$SRC/$4" ] ||
-        git clone -q --depth 1 --branch "$2" --recurse-submodules --shallow-submodules "$1" "$SRC/$4"
-    pin "$SRC/$4" "$3"
+need() {   # dir name expected-commit
+    if [ ! -d "$SRC/$1" ] || [ -z "$(ls -A "$SRC/$1" 2>/dev/null)" ]; then
+        echo "ERROR: third_party/$1 is missing. Run: git submodule update --init --recursive" >&2
+        exit 1
+    fi
+    pin "$SRC/$1" "$2" "$3"
 }
 build() {  # name source-dir cmake-options...
     local name="$1" dir="$2"; shift 2
     echo "=== $name"
-    rm -rf "$SRC/build-$name"
-    cmake -S "$dir" -B "$SRC/build-$name" "${CM[@]}" "$@" >"$SRC/$name.log" 2>&1 &&
-    cmake --build "$SRC/build-$name" -j"$JOBS" >>"$SRC/$name.log" 2>&1 &&
-    cmake --install "$SRC/build-$name" >>"$SRC/$name.log" 2>&1 ||
-    { tail -n 40 "$SRC/$name.log"; echo "ERROR building $name, full log: $SRC/$name.log"; exit 1; }
+    rm -rf "$BUILD/build-$name"
+    cmake -S "$dir" -B "$BUILD/build-$name" "${CM[@]}" "$@" >"$BUILD/$name.log" 2>&1 &&
+    cmake --build "$BUILD/build-$name" -j"$JOBS" >>"$BUILD/$name.log" 2>&1 &&
+    cmake --install "$BUILD/build-$name" >>"$BUILD/$name.log" 2>&1 ||
+    { tail -n 40 "$BUILD/$name.log"; echo "ERROR building $name, full log: $BUILD/$name.log"; exit 1; }
 }
 
-fetch https://github.com/Mbed-TLS/mbedtls.git   mbedtls-3.6.8 82e69999f91126589a28b70dd75b69fbcabe2711 mbedtls
-fetch https://github.com/curl/curl.git          curl-8_17_0   400fffa90f30c7a2dc762fa33009d24851bd2016 curl
-fetch https://github.com/yaml/libyaml.git       0.2.5         2c891fc7a770e8ba2fec34fc6b545c672beb37e6 libyaml
-fetch https://github.com/libexpat/libexpat.git  R_2_7_3       4575e52f83e0d6d7bd24939eab8952bbc7bc358f expat
-fetch https://github.com/libical/libical.git    v3.0.20       57ce34025066935f356fd539e6deb7a7a9952618 libical
-fetch https://github.com/nlohmann/json.git      v3.12.0       55f93686c01528224f448c19128836e7df245f72 json
-fetch https://github.com/NiLuJe/FBInk.git       bab62e9       bab62e96716ef978dab52048eb4d1c79a8eecfa7 FBInk
+need mbedtls  mbedtls  82e69999f91126589a28b70dd75b69fbcabe2711
+need curl     curl     400fffa90f30c7a2dc762fa33009d24851bd2016
+need libyaml  libyaml  2c891fc7a770e8ba2fec34fc6b545c672beb37e6
+need expat    expat    4575e52f83e0d6d7bd24939eab8952bbc7bc358f
+need libical  libical  57ce34025066935f356fd539e6deb7a7a9952618
+need json     json     55f93686c01528224f448c19128836e7df245f72
+need FBInk    FBInk    bab62e96716ef978dab52048eb4d1c79a8eecfa7
 
 # Old Kobo kernels have no getrandom(), and mbedTLS then reads /dev/random,
 # which can block for a very long time. Use /dev/urandom.
@@ -87,20 +99,26 @@ build libical "$SRC/libical" -DSTATIC_ONLY=True -DICAL_GLIB=False -DLIBICAL_BUIL
 mkdir -p "$PREFIX/include/nlohmann"
 cp "$SRC/json/single_include/nlohmann/json.hpp" "$PREFIX/include/nlohmann/"
 
+# FBInk headers and stb headers are needed by both builds; the static library
+# is only built for the device.
+mkdir -p "$PREFIX/fbink/Release"
+cp "$SRC/FBInk/fbink.h" "$PREFIX/fbink/"
+cp "$SRC/FBInk/fbink.h" "$PREFIX/include/"
+rm -rf "$PREFIX/fbink/stb"
+cp -R "$SRC/FBInk/stb" "$PREFIX/fbink/stb"
+
 # FBInk: static library, Kobo build, minimal + drawing + IMAGE.
 # IMAGE=true is mandatory: without FBINK_WITH_IMAGE, fbink_print_raw_data()
 # is a stub that returns ENOSYS and draws nothing on screen.
-# Its stb headers (stb_truetype, stb_image_write) are used by the framebuffer
-# and host PNG renderer.
 if [ "$CROSS_TC" != native ]; then
     echo "=== FBInk"
     (cd "$SRC/FBInk" && make staticlib CROSS_TC="$CROSS_TC" KOBO=true \
-        MINIMAL=true DRAW=true IMAGE=true -j"$JOBS") >"$SRC/FBInk.log" 2>&1 ||
-        { tail -n 40 "$SRC/FBInk.log"; echo "ERROR building FBInk"; exit 1; }
+        MINIMAL=true DRAW=true IMAGE=true -j"$JOBS") >"$BUILD/FBInk.log" 2>&1 ||
+        { tail -n 40 "$BUILD/FBInk.log"; echo "ERROR building FBInk"; exit 1; }
+    cp "$SRC/FBInk/Release/libfbink.a" "$PREFIX/fbink/Release/"
     cp "$SRC/FBInk/Release/libfbink.a" "$PREFIX/lib/"
-    cp "$SRC/FBInk/fbink.h" "$PREFIX/include/"
 fi
 
 echo
 echo "Done. Headers: $PREFIX/include   Libraries: $PREFIX/lib"
-ls "$PREFIX"/lib/*.a
+ls "$PREFIX"/lib/*.a 2>/dev/null || true

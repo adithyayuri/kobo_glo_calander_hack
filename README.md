@@ -283,20 +283,34 @@ when the link comes up and once a day.
 
 ### Device (ARM) build
 
-Requirements: the `arm-kobo-linux-gnueabihf` cross toolchain from
-[koxtoolchain](https://github.com/koreader/koxtoolchain) (glibc 2.15, kernel
-≥ 2.6.33), which can be built with `./gen-tc.sh kobo` or used from the
-container `ghcr.io/koreader/koxtoolchain:kobo-latest` (see
-`build/Dockerfile`).
+Requirements:
+
+* The `arm-kobo-linux-gnueabihf` cross toolchain from
+  [koxtoolchain](https://github.com/koreader/koxtoolchain) (glibc 2.15, kernel
+  ≥ 2.6.33). Either download a prebuilt archive from the
+  [koxtoolchain releases](https://github.com/koreader/koxtoolchain/releases)
+  (for example `kobo.tar.zst`) and unpack it in `$HOME` so the toolchain ends
+  up in `~/x-tools/arm-kobo-linux-gnueabihf`, or build it with
+  `./gen-tc.sh kobo`. Add `~/x-tools/arm-kobo-linux-gnueabihf/bin` to `PATH`.
+* The dependency sources are git submodules under `third_party/`, pinned to
+  the commits listed below. Check them out after cloning:
+
+  ```sh
+  git submodule update --init --recursive
+  ```
+* Run the build from a directory path that contains no spaces. FBInk's
+  bundled `i2c-tools` makefile does not quote paths with spaces (the CI
+  workspace and the Docker image both satisfy this).
 
 ```sh
-bash build/deps.sh           # fetch, pin-check and build static dependencies
+bash build/deps.sh           # pin-check and build static dependencies from third_party/
 make                         # -> kobocal (device binary)
 make package                 # -> kobocal-kobo.zip
 ```
 
-`build/deps.sh` pins each dependency by tag **and** commit hash and builds
-them statically with the device flags
+`build/deps.sh` builds every dependency from its pinned submodule checkout
+into `deps/` (headers and static libs) and `deps-build/` (build trees and
+logs); both directories are ignored by git. The build uses the device flags
 `-march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=hard -mthumb`:
 
 | Dependency | Version | Commit |
@@ -319,10 +333,19 @@ with `-DSTATIC_ONLY=True`, no GLib bindings, no tests and without ICU.
 
 The `Makefile` defaults assume that `arm-kobo-linux-gnueabihf-g++` and
 `arm-kobo-linux-gnueabihf-strip` are on `PATH`, and that `build/deps.sh` put
-the dependencies in `deps-src/FBInk` and `deps` (the script's default
-locations when run from the repository root). Override `CXX`, `STRIP`,
-`FBINK` or `DEPS` on the command line or through the environment if your
-toolchain or dependency tree lives elsewhere.
+its output in `deps/` (FBInk headers and library in `deps/fbink`). Override
+`CXX`, `STRIP`, `FBINK` or `DEPS` on the command line or through the
+environment if your toolchain or dependency tree lives elsewhere.
+
+A self-contained `build/Dockerfile` (Ubuntu + the same pinned toolchain) can
+also build the package; check out the submodules first:
+
+```sh
+docker build -f build/Dockerfile -t kobocal-build .
+docker create --name kobocal-out kobocal-build
+docker cp kobocal-out:/src/kobocal-kobo.zip .
+docker rm kobocal-out
+```
 
 Link line: FBInk, curl, mbedTLS, libyaml, libical and expat are static;
 `-static-libstdc++ -static-libgcc`; glibc stays dynamic (static glibc breaks
@@ -341,13 +364,14 @@ Expected: `ARM`, EABI5, hard-float (`Tag_ABI_VFP_args: VFP registers`),
 The workflow in `.github/workflows/build.yml` runs automatically on pushes to
 `main`, pull requests and manual runs:
 
-* **Kobo Glo ARM package** — runs inside
-  `ghcr.io/koreader/koxtoolchain:kobo-latest`, caches the pinned dependencies,
-  builds `kobocal` and `kobocal-kobo.zip`, checks the ELF flags and that no
-  `GLIBC_` version above 2.15 is required, and uploads `kobocal-kobo.zip` as a
-  downloadable artifact.
-* **Host build, tests and renders** — builds `kobocal-host` on Ubuntu, runs
-  `make host-tests` and renders the fixture screens.
+* **Kobo Glo ARM package** — checks out the submodules recursively, downloads
+  the pinned prebuilt koxtoolchain release `kobo.tar.zst` (SHA-256 verified)
+  and caches it under `~/x-tools`, caches the compiled dependencies keyed on
+  the submodule commits, builds `kobocal` and `kobocal-kobo.zip`, checks the
+  ELF flags and that no `GLIBC_` version above 2.15 is required, and uploads
+  `kobocal-kobo.zip` as a downloadable artifact. No Docker image is needed.
+* **Host build, tests and renders** — builds `kobocal-host` on Ubuntu from the
+  same submodules, runs `make host-tests` and renders the fixture screens.
 
 Pushing a tag beginning with `v` (for example `v1.0.0`) also creates a GitHub
 Release with `kobocal-kobo.zip` attached (or updates the asset if the release
@@ -359,12 +383,14 @@ The host build (`make host`) compiles the same sources with `-DHOST_BUILD` and
 `src/host_stubs.cpp` in place of FBInk, curl and input devices. It needs a
 C++17 compiler, the system `expat` and `ical` libraries
 (`sudo apt install g++ libexpat1-dev libical-dev` on Debian/Ubuntu), the
-nlohmann/json header and the stb headers from FBInk. Running the dependency
-script in native mode fetches the pinned sources, copies `json.hpp` and skips
-building the device libraries:
+nlohmann/json header and the stb headers from FBInk. Check out the submodules
+and run the dependency script in native mode; it stages the headers in
+`deps/` (and builds the native libraries, which the host build does not
+link):
 
 ```sh
-CROSS_TC=native bash build/deps.sh   # pinned sources + headers (no ARM build)
+git submodule update --init --recursive
+CROSS_TC=native bash build/deps.sh   # pin-check, stage headers, build native libs
 make host                            # -> kobocal-host
 make host-tests                      # builds and runs tests/test_host.cpp (177 checks)
 sh tests/render_fixtures.sh          # writes tests/out*.png
@@ -401,6 +427,8 @@ starts and week navigation.
 
 ```
 src/         C++17 sources (UI, model, config, CalDAV, iCal, weather, ...)
+third_party/ pinned dependency submodules (mbedTLS, curl, expat, libical,
+             libyaml, nlohmann/json, FBInk) built by build/deps.sh
 scripts/     start.sh (NickelMenu launcher) and wifi.sh (Wi-Fi helper)
 assets/      fonts/ and licenses/, cacert.pem, config.example.yaml, nm_kobocal
 tests/       test_host.cpp, fixtures/, render_fixtures.sh, gen_weather_fixture.py

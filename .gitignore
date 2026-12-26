@@ -1,4 +1,4 @@
-# Build outputs and fetched dependencies
+# Build outputs and dependency build files
 *.o
 *.d
 /kobocal
@@ -7,8 +7,7 @@
 /kobocal-kobo/
 /build/host/
 /deps/
-/deps-src/
-/FBInk/
+/deps-build/
 build.log
 
 # Local renders

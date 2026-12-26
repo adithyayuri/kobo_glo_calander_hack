@@ -14,43 +14,64 @@ defaults:
   run:
     shell: bash
 
+env:
+  # Pinned prebuilt Kobo toolchain (koxtoolchain release asset, glibc 2.15).
+  KOXTOOLCHAIN_RELEASE: "2026.08"
+  KOXTOOLCHAIN_ASSET: "kobo.tar.zst"
+  KOXTOOLCHAIN_SHA256: "326dd2a2a5ca371073c4ebc783d578f93f4122d83c46b84ec85b9e3ed5ff2305"
+  KOXTOOLCHAIN_URL: "https://github.com/koreader/koxtoolchain/releases/download/2026.08/kobo.tar.zst"
+
 jobs:
   device:
     name: Kobo Glo ARM package
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/koreader/koxtoolchain:kobo-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - name: Install build tools
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            build-essential cmake git perl python3 ca-certificates zip file binutils
-          rm -rf /var/lib/apt/lists/*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git perl python3 ca-certificates curl \
+            zstd zip file binutils
+
+      - name: Cache Kobo toolchain
+        id: tc-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/x-tools
+          key: koxtoolchain-${{ env.KOXTOOLCHAIN_RELEASE }}-kobo
+
+      - name: Install Kobo toolchain
+        if: steps.tc-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "/tmp/${KOXTOOLCHAIN_ASSET}" "${KOXTOOLCHAIN_URL}"
+          echo "${KOXTOOLCHAIN_SHA256}  /tmp/${KOXTOOLCHAIN_ASSET}" | sha256sum -c -
+          tar --zstd -xf "/tmp/${KOXTOOLCHAIN_ASSET}" -C "${HOME}"
+          rm -f "/tmp/${KOXTOOLCHAIN_ASSET}"
 
       - name: Add Kobo toolchain to PATH
         run: |
-          set -e
-          if command -v arm-kobo-linux-gnueabihf-g++ >/dev/null 2>&1; then
-            tc="$(command -v arm-kobo-linux-gnueabihf-g++)"
-          else
-            tc="$(find /root /home /opt -type f -name arm-kobo-linux-gnueabihf-g++ 2>/dev/null | head -n 1)"
-          fi
-          test -n "$tc"
-          echo "$(dirname "$tc")" >> "$GITHUB_PATH"
-          "$tc" --version | head -n 1
+          TC_BIN="${HOME}/x-tools/arm-kobo-linux-gnueabihf/bin"
+          ls "${TC_BIN}" | head
+          echo "${TC_BIN}" >> "${GITHUB_PATH}"
 
-      - name: Cache pinned dependencies
+      - name: Compute dependency cache key
+        id: depkey
+        run: |
+          hash="$(git submodule status --recursive | sha256sum | cut -d' ' -f1)"
+          echo "hash=${hash}" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache compiled dependencies
         id: deps-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
-          path: |
-            deps
-            deps-src/FBInk
-          key: kobo-deps-${{ hashFiles('build/deps.sh') }}
+          path: deps
+          key: kobo-deps-${{ steps.depkey.outputs.hash }}-${{ hashFiles('build/deps.sh') }}
 
       - name: Build pinned dependencies
         if: steps.deps-cache.outputs.cache-hit != 'true'
@@ -81,7 +102,7 @@ jobs:
           fi
 
       - name: Upload package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kobocal-kobo
           path: kobocal-kobo.zip
@@ -92,7 +113,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - name: Install host dependencies
         run: |
@@ -100,18 +123,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake git perl python3 libexpat1-dev libical-dev \
             fonts-dejavu-core
-          sudo rm -rf /var/lib/apt/lists/*
 
-      - name: Cache pinned dependencies
+      - name: Compute dependency cache key
+        id: depkey
+        run: |
+          hash="$(git submodule status --recursive | sha256sum | cut -d' ' -f1)"
+          echo "hash=${hash}" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache host headers
         id: deps-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
-          path: |
-            deps
-            deps-src/FBInk
-          key: host-deps-${{ hashFiles('build/deps.sh') }}
+          path: deps
+          key: host-deps-${{ steps.depkey.outputs.hash }}-${{ hashFiles('build/deps.sh') }}
 
-      - name: Fetch pinned dependencies (host)
+      - name: Prepare pinned host dependencies
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: CROSS_TC=native bash build/deps.sh
 
@@ -133,7 +159,7 @@ jobs:
       contents: write
     steps:
       - name: Download package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: kobocal-kobo
           path: dist
