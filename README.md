@@ -13,7 +13,27 @@ FBInk.
 > frontlight, reboots the device, and writes to your iCloud calendar. It may
 > cause data loss or device problems. See [License](#license).
 
-## Screenshots
+## Photos from a Kobo Glo
+
+Actual photos of kobocal running on a Kobo Glo (N613, "kraken"):
+
+### Main two-week view
+
+<img src="docs/images/device-main-view.webp" width="820" alt="Kobo Glo showing the kobocal two-week calendar and weather view">
+
+### Expanded day view
+
+<img src="docs/images/device-day-view.webp" width="820" alt="Kobo Glo showing the expanded day view with an event and detailed weather">
+
+### Adding an event: on-screen keyboard
+
+<img src="docs/images/device-event-keyboard.webp" width="820" alt="Kobo Glo showing the new event title screen with the on-screen keyboard">
+
+### Adding an event: details
+
+<img src="docs/images/device-event-details.webp" width="820" alt="Kobo Glo showing the new event details editor with date, start time, length, calendar and alert controls">
+
+## Software renders
 
 These are software renders produced by the host build (`--render` and the
 same UI classes the device uses).
@@ -438,7 +458,7 @@ assets/      fonts/ and licenses/, cacert.pem, config.example.yaml, nm_kobocal
 tests/       test_host.cpp, fixtures/, render_fixtures.sh, gen_weather_fixture.py
 build/       deps.sh (pinned dependency build), Dockerfile, package.sh
 .github/     workflows/build.yml (CI: ARM package, host tests, tagged releases)
-docs/images/ software renders of the UI used in this README
+docs/images/ device photos and software renders of the UI used in this README
 Makefile     device, host, host-tests and package targets
 ```
 
